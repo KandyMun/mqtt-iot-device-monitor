@@ -6,7 +6,7 @@
 #include <unistd.h>
 #include <mosquitto.h>
 
-#include "config.h"
+#include "app.h"
 #include "mqtt_callbacks.h"
 
 #define KEEPALIVE_SEC   60
@@ -108,29 +108,33 @@ static int parse_args(int argc, char **argv, struct config *cfg)
 
 int main(int argc, char **argv)
 {
-    //default broker settings
-    struct config cfg = {
-        .host = DEFAULT_HOST,
-        .port = DEFAULT_PORT,
-        .topic = DEFAULT_TOPIC,
-        .log_path = NULL,
+    struct app app = {
+        //default broker settings
+        .cfg = {
+            .host = DEFAULT_HOST,
+            .port = DEFAULT_PORT,
+            .topic = DEFAULT_TOPIC,
+            .log_path = NULL,
+        },
     };
+    struct config *cfg = &app.cfg;
     struct mosquitto *mosq = NULL;
     int exit_code = EXIT_FAILURE;
 
-    int rc = parse_args(argc, argv, &cfg);
+    int rc = parse_args(argc, argv, cfg);
     if (rc != 0)
         return rc > 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 
     if (install_signal_handlers() != 0)
         return EXIT_FAILURE;
 
+    device_table_init(&app.devices);
     mosquitto_lib_init();
 
     // NULL id + clean session: the broker gives us a random client id and
     // forgets our subscriptions when we disconnect.
-    // &cfg is "userdata": it is passed to every callback.
-    mosq = mosquitto_new(NULL, true, &cfg);
+    // &app is "userdata": it is passed to every callback.
+    mosq = mosquitto_new(NULL, true, &app);
     if (mosq == NULL) {
         fprintf(stderr, "mosquitto_new failed: %s\n", strerror(errno));
         goto cleanup;
@@ -139,16 +143,14 @@ int main(int argc, char **argv)
     //set callbacks
     mqtt_register_callbacks(mosq);
 
-    printf("Connecting to %s:%d ...\n", cfg.host, cfg.port);
+    printf("Connecting to %s:%d ...\n", cfg->host, cfg->port);
 
-    rc = mosquitto_connect(mosq, cfg.host, cfg.port, KEEPALIVE_SEC);
+    rc = mosquitto_connect(mosq, cfg->host, cfg->port, KEEPALIVE_SEC);
     if (rc != MOSQ_ERR_SUCCESS) {
-        fprintf(stderr, "Could not connect to %s:%d: %s\n", cfg.host, cfg.port, mqtt_strerror(rc));
+        fprintf(stderr, "Could not connect to %s:%d: %s\n", cfg->host, cfg->port, mqtt_strerror(rc));
         goto cleanup;
     }
 
-    // Single-threaded network loop: each call sends/receives whatever is
-    // pending and runs our callbacks, waiting at most LOOP_TIMEOUT_MS.
     while (running) {
         rc = mosquitto_loop(mosq, LOOP_TIMEOUT_MS, 1);
         if (rc == MOSQ_ERR_SUCCESS)
@@ -162,11 +164,12 @@ int main(int argc, char **argv)
 
     printf("Shutting down...\n");
     mosquitto_disconnect(mosq);
-    // still running here = we left the loop because of an error, not Ctrl+C
     exit_code = running ? EXIT_FAILURE : EXIT_SUCCESS;
-
+    
+//memory cleanup
 cleanup:
-    mosquitto_destroy(mosq); // safe to call with NULL
+    mosquitto_destroy(mosq);
     mosquitto_lib_cleanup();
+    device_table_free(&app.devices);
     return exit_code;
 }

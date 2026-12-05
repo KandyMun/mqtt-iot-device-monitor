@@ -8,13 +8,10 @@
 
 #define DEVICE_ID_MAX 64 // including the terminating '\0'
 
-// Accepted value ranges. Anything outside is treated as an invalid reading.
-#define TEMPERATURE_MIN (-50.0)
-#define TEMPERATURE_MAX 100.0
-#define HUMIDITY_MIN    0.0
-#define HUMIDITY_MAX    100.0
-#define BATTERY_MIN     0
-#define BATTERY_MAX     100
+// Alert thresholds: a reading above HIGH_* or below LOW_* raises an alert.
+#define HIGH_TEMPERATURE 30.0
+#define HIGH_HUMIDITY    80.0
+#define LOW_BATTERY     20
 
 struct telemetry {
     char device_id[DEVICE_ID_MAX];
@@ -26,8 +23,7 @@ struct telemetry {
 
 /*
  * Parses a JSON payload of len bytes (does not need to be NUL-terminated)
- * and checks that every required field is present, has the right type and
- * is within range.
+ * and checks that every required field is present and has the right type.
  *
  * Returns 0 and fills *out on success. On failure returns -1, leaves *out
  * untouched and writes a human-readable reason into err (errlen bytes).

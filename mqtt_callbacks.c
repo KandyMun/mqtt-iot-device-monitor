@@ -4,7 +4,8 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "config.h"
+#include "alert.h"
+#include "app.h"
 #include "mqtt_callbacks.h"
 #include "telemetry.h"
 
@@ -16,7 +17,8 @@ const char *mqtt_strerror(int rc)
 
 static void on_connect(struct mosquitto *mosq, void *userdata, int rc)
 {
-    const struct config *cfg = userdata;
+    const struct app *app = userdata;
+    const struct config *cfg = &app->cfg;
 
     if (rc != 0) {
         fprintf(stderr, "Connection refused by broker: %s\n", mosquitto_connack_string(rc));
@@ -32,7 +34,8 @@ static void on_connect(struct mosquitto *mosq, void *userdata, int rc)
 static void on_subscribe(struct mosquitto *mosq, void *userdata, int mid,
                          int qos_count, const int *granted_qos)
 {
-    const struct config *cfg = userdata;
+    const struct app *app = userdata;
+    const struct config *cfg = &app->cfg;
     (void)mosq;
     (void)mid;
 
@@ -65,13 +68,40 @@ static int topic_matches_device(const char *topic, const char *device_id)
     return n > 0 && (size_t)n < sizeof expected && strcmp(topic, expected) == 0;
 }
 
+/* Builds the alert JSON and publishes it to iot/devices/<id>/alert. */
+static void publish_alert(struct mosquitto *mosq, const struct alert *a,
+                          const struct telemetry *t)
+{
+    char topic[128];
+    int n = snprintf(topic, sizeof topic, ALERT_TOPIC_FMT, t->device_id);
+    if (n < 0 || (size_t)n >= sizeof topic) {
+        fprintf(stderr, "Alert topic for '%s' is too long\n", t->device_id);
+        return;
+    }
+
+    char *json = alert_to_json(a, t->device_id, t->timestamp);
+    if (json == NULL) {
+        fprintf(stderr, "Could not build %s alert (out of memory)\n", alert_name(a->type));
+        return;
+    }
+
+    // QoS 0, not retained. In our single-threaded setup the packet is queued
+    // here and actually sent by the next mosquitto_loop() call.
+    int rc = mosquitto_publish(mosq, NULL, topic, (int)strlen(json), json, 0, false);
+    if (rc != MOSQ_ERR_SUCCESS)
+        fprintf(stderr, "Could not publish alert to %s: %s\n", topic, mqtt_strerror(rc));
+
+    alert_json_free(json);
+}
+
 static void on_message(struct mosquitto *mosq, void *userdata,
                        const struct mosquitto_message *msg)
 {
+    struct app *app = userdata;
     struct telemetry t;
+    const struct device *dev;
+    struct alert alerts[ALERT_TYPE_COUNT];
     char err[128];
-    (void)mosq;
-    (void)userdata;
 
     if (telemetry_parse(msg->payload, (size_t)msg->payloadlen, &t, err, sizeof err) != 0) {
         fprintf(stderr, "Rejected message on %s: %s\n", msg->topic, err);
@@ -86,9 +116,24 @@ static void on_message(struct mosquitto *mosq, void *userdata,
         return;
     }
 
-    // Temporary output; step 4 replaces this with the device table display.
-    printf("%s: temperature=%.1f humidity=%.1f battery=%d timestamp=%lld\n",
-           t.device_id, t.temperature, t.humidity, t.battery, (long long)t.timestamp);
+    int rc = device_table_update(&app->devices, &t, &dev);
+    if (rc < 0) {
+        fprintf(stderr, "Could not store device '%s' (limit of %d devices reached "
+                        "or out of memory)\n", t.device_id, DEVICE_TABLE_MAX);
+        return;
+    }
+    if (rc == 1)
+        printf("New device: %s (%zu known)\n", dev->id, app->devices.count);
+
+    device_print(stdout, dev);
+
+    size_t n_alerts = alerts_check(&t, alerts);
+    for (size_t i = 0; i < n_alerts; i++) {
+        alert_print(stdout, &alerts[i]);
+        publish_alert(mosq, &alerts[i], &t);
+    }
+
+    printf("\n");
     fflush(stdout);
 }
 

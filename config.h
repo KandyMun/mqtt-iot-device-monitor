@@ -9,6 +9,8 @@
 
 // Topic a given device publishes to; the device id fills in the %s
 #define TELEMETRY_TOPIC_FMT "iot/devices/%s/telemetry"
+// Topic alerts for a device are published to
+#define ALERT_TOPIC_FMT     "iot/devices/%s/alert"
 
 struct config {
     const char *host;

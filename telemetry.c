@@ -1,5 +1,6 @@
 //Parsing and validation of telemetry JSON messages.
 
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -8,15 +9,15 @@
 
 #include "telemetry.h"
 
-// Year 2100. Rejects obviously broken timestamps without being too strict.
+// Safeguard for abnormal time values
 #define TIMESTAMP_MAX 4102444800
 
 /*
- * Looks up a numeric field and checks min <= value <= max.
+ * Looks up a numeric field and checks that it is a real number.
  * Returns 0 on success, -1 (with err filled in) otherwise.
  */
-static int get_number(const cJSON *root, const char *name, double min, double max,
-                      double *out, char *err, size_t errlen)
+static int get_number(const cJSON *root, const char *name, double *out,
+                      char *err, size_t errlen)
 {
     const cJSON *item = cJSON_GetObjectItemCaseSensitive(root, name);
 
@@ -28,16 +29,13 @@ static int get_number(const cJSON *root, const char *name, double min, double ma
         snprintf(err, errlen, "field '%s' is not a number", name);
         return -1;
     }
-
-    double v = item->valuedouble;
-    // isfinite() first: NaN fails every comparison, so it would slip
-    // through the range check. cJSON turns e.g. 1e999 into infinity.
-    if (!isfinite(v) || v < min || v > max) {
-        snprintf(err, errlen, "field '%s' out of range [%.10g, %.10g]: %.10g", name, min, max, v);
+    // cJSON turns e.g. 1e999 into infinity, which is not a usable reading.
+    if (!isfinite(item->valuedouble)) {
+        snprintf(err, errlen, "field '%s' is not a finite number", name);
         return -1;
     }
 
-    *out = v;
+    *out = item->valuedouble;
     return 0;
 }
 
@@ -94,25 +92,28 @@ static int validate_json_object(const cJSON *root, struct telemetry *t,
 
     if (get_device_id(root, t->device_id, sizeof t->device_id, err, errlen) != 0)
         return -1;
-    if (get_number(root, "temperature", TEMPERATURE_MIN, TEMPERATURE_MAX,
-                   &t->temperature, err, errlen) != 0)
+    if (get_number(root, "temperature", &t->temperature, err, errlen) != 0)
         return -1;
-    if (get_number(root, "humidity", HUMIDITY_MIN, HUMIDITY_MAX,
-                   &t->humidity, err, errlen) != 0)
+    if (get_number(root, "humidity", &t->humidity, err, errlen) != 0)
         return -1;
 
-    if (get_number(root, "battery", BATTERY_MIN, BATTERY_MAX,
-                   &battery, err, errlen) != 0)
+    if (get_number(root, "battery", &battery, err, errlen) != 0)
         return -1;
-    if (battery != (int)battery) {
-        snprintf(err, errlen, "field 'battery' is not a whole number: %g", battery);
+    // Also guards the cast below: converting a double outside int's range
+    // to int is undefined behaviour.
+    if (battery < INT_MIN || battery > INT_MAX || battery != (int)battery) {
+        snprintf(err, errlen, "field 'battery' is not a valid whole number: %g", battery);
         return -1;
     }
     t->battery = (int)battery;
 
     // A fractional timestamp is accepted and truncated to whole seconds.
-    if (get_number(root, "timestamp", 0, TIMESTAMP_MAX, &timestamp, err, errlen) != 0)
+    if (get_number(root, "timestamp", &timestamp, err, errlen) != 0)
         return -1;
+    if (timestamp < 0 || timestamp > TIMESTAMP_MAX) {
+        snprintf(err, errlen, "field 'timestamp' out of range: %.10g", timestamp);
+        return -1;
+    }
     t->timestamp = (time_t)timestamp;
 
     return 0;

@@ -6,6 +6,7 @@
 
 #include "config.h"
 #include "mqtt_callbacks.h"
+#include "telemetry.h"
 
 const char *mqtt_strerror(int rc)
 {
@@ -55,15 +56,39 @@ static void on_disconnect(struct mosquitto *mosq, void *userdata, int rc)
         fprintf(stderr, "Connection to broker lost (rc=%d)\n", rc);
 }
 
+/* Returns 1 if topic is the telemetry topic of device_id, 0 otherwise. */
+static int topic_matches_device(const char *topic, const char *device_id)
+{
+    char expected[128];
+    int n = snprintf(expected, sizeof expected, TELEMETRY_TOPIC_FMT, device_id);
+
+    return n > 0 && (size_t)n < sizeof expected && strcmp(topic, expected) == 0;
+}
+
 static void on_message(struct mosquitto *mosq, void *userdata,
                        const struct mosquitto_message *msg)
 {
+    struct telemetry t;
+    char err[128];
     (void)mosq;
     (void)userdata;
 
-    // The payload is a byte buffer of payloadlen bytes, not a C string,
-    // so print it with an explicit length instead of plain %s.
-    printf("[%s] %.*s\n", msg->topic, msg->payloadlen, (const char *)msg->payload);
+    if (telemetry_parse(msg->payload, (size_t)msg->payloadlen, &t, err, sizeof err) != 0) {
+        fprintf(stderr, "Rejected message on %s: %s\n", msg->topic, err);
+        return;
+    }
+
+    // A message on sensor_01's topic that claims to be from sensor_02 is
+    // ambiguous: we would not know which device to update, so reject it.
+    if (!topic_matches_device(msg->topic, t.device_id)) {
+        fprintf(stderr, "Rejected message on %s: device_id '%s' does not match topic\n",
+                msg->topic, t.device_id);
+        return;
+    }
+
+    // Temporary output; step 4 replaces this with the device table display.
+    printf("%s: temperature=%.1f humidity=%.1f battery=%d timestamp=%lld\n",
+           t.device_id, t.temperature, t.humidity, t.battery, (long long)t.timestamp);
     fflush(stdout);
 }
 

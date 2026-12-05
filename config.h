@@ -7,6 +7,9 @@
 #define DEFAULT_PORT  1883
 #define DEFAULT_TOPIC "iot/devices/+/telemetry"
 
+// Topic a given device publishes to; the device id fills in the %s
+#define TELEMETRY_TOPIC_FMT "iot/devices/%s/telemetry"
+
 struct config {
     const char *host;
     int port;

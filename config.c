@@ -53,18 +53,12 @@ static int set_threshold(struct thresholds *t, const char *key, double value,
         }
         t->low_battery = (int)value;
     } else {
-        // Rejecting unknown keys catches typos such as "high_temprature",
-        // which would otherwise silently keep the default.
         snprintf(err, errlen, "unknown setting '%s'", key);
         return -1;
     }
     return 0;
 }
 
-/*
- * Handles one line of the file: ignores comments and blank lines, otherwise
- * expects "name = value". Returns 0 on success, -1 with reason filled in.
- */
 static int parse_line(char *line, struct thresholds *t, char *reason, size_t len)
 {
     char *comment = strchr(line, '#');
@@ -130,4 +124,31 @@ int config_load_thresholds(const char *path, struct thresholds *t,
     if (rc == 0)
         *t = tmp; // apply the file only if all of it was valid
     return rc;
+}
+
+int config_create_default(const char *path, const struct thresholds *t,
+                          char *err, size_t errlen)
+{
+    FILE *f = fopen(path, "wx");
+    if (f == NULL) {
+        if (errno == EEXIST)
+            return 0;
+        snprintf(err, errlen, "%s: %s", path, strerror(errno));
+        return -1;
+    }
+
+    fprintf(f, "high_temperature = %.10g\n"
+               "high_humidity    = %.10g\n"
+               "low_battery      = %d",
+            t->high_temperature, t->high_humidity, t->low_battery);
+
+    int failed = ferror(f);
+    if (fclose(f) != 0)
+        failed = 1;
+    if (failed) {
+        remove(path); // do not leave an unfinished file
+        snprintf(err, errlen, "%s: could not create default configuration", path);
+        return -1;
+    }
+    return 1;
 }

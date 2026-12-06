@@ -22,9 +22,6 @@ static void on_connect(struct mosquitto *mosq, void *userdata, int rc)
     const struct config *cfg = &app->cfg;
 
     if (rc != 0) {
-        // The broker answered but said no (bad protocol version, not
-        // authorised, ...). It closes the connection, and the main loop
-        // retries with an increasing delay.
         fprintf(stderr, "Connection refused by broker: %s\n", mosquitto_connack_string(rc));
         return;
     }

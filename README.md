@@ -33,7 +33,8 @@ If the broker goes away it keeps retrying until it can reconnect.
   shown as a warning and published as JSON to the device's alert topic.
 - Automatic reconnection with exponential back-off (1, 2, 4 … up to 30 s).
 - Optional output log file (`-o FILE`) of every received message, rejected message and alert.
-- Alert thresholds can be changed in a configuration file (`-c FILE`).
+- Alert thresholds read from a configuration file (`iot_monitor.conf`), created with the
+  default values if it does not exist.
 - Graceful shutdown on Ctrl+C (SIGINT) or SIGTERM: disconnects, closes the log file
   and frees all memory.
 
@@ -49,7 +50,7 @@ If the broker goes away it keeps retrying until it can reconnect.
 | `log.c/.h` | Optional log file (`-o`) |
 | `app.h` | Program-wide state passed to every callback |
 | `config.h/.c` | Default host, port and topics; loading thresholds from a configuration file |
-| `thresholds.conf` | Example threshold configuration file |
+| `iot_monitor.conf` | Threshold configuration file (generated with the defaults if missing) |
 | `Makefile` | Build (`all`, `clean`) |
 
 ## Dependencies
@@ -135,7 +136,7 @@ mosquitto_pub -t test/hello -m 'hi'        # terminal 2 → terminal 1 prints "t
 ### 1. Starting the Python simulator
 
 In the Python simulator script directory, set up a virtual environment, then activate it:
-```
+```bash
 python3 -m venv venv
 source venv/bin/activate
 ```
@@ -150,7 +151,7 @@ Then run the script:
 python mqtt_simulator.py
 ```
 
-If you get an ErrorConnectionRefused error (Errno 111), that means the Mosquitto broker is not running and needs be started. (#setting-up-mosquitto)
+If you get an ErrorConnectionRefused error (Errno 111), that means the Mosquitto broker is not running [and needs to be started](#setting-up-mosquitto).
 
 When the Mosquitto broker is running, the simulator publishes a reading for each simulated device every few seconds to
 `iot/devices/<device_id>/telemetry`.
@@ -158,13 +159,15 @@ When the Mosquitto broker is running, the simulator publishes a reading for each
 ### 2. Starting
 
 ```text
-Usage: ./iot_monitor [-H HOST] [-P PORT] [-o FILE] [-c FILE] [-h]
+Usage: ./iot_monitor [-H HOST] [-P PORT] [-o FILE] [-h]
 
   -H HOST   MQTT broker hostname or IP (default: localhost)
   -P PORT   MQTT broker port (default: 1883)
   -o FILE   Log received messages and alerts to FILE
-  -c FILE   Read alert thresholds from FILE
   -h        Show this help and exit
+
+Alert thresholds are read from iot_monitor.conf in the current directory,
+which is created with the default values if it does not exist.
 ```
 
 Examples:
@@ -173,7 +176,6 @@ Examples:
 ./iot_monitor                                         # localhost:1883 by default
 ./iot_monitor -H localhost -P 1883
 ./iot_monitor -H 192.168.1.100 -P 1883 -o monitor.log
-./iot_monitor -c thresholds.conf                      # custom alert thresholds
 ./iot_monitor -h
 ```
 
@@ -181,7 +183,7 @@ Press Ctrl+C to stop. Exit status is `0` after Ctrl+C and `1` after an invalid
 argument, an invalid configuration file, a log file that cannot be opened or an
 unrecoverable error.
 
-### 3. Watch the alerts (optional)
+### 3. Watching the alerts
 
 ```bash
 mosquitto_sub -v -t 'iot/devices/+/alert'
@@ -191,20 +193,27 @@ mosquitto_sub -v -t 'iot/devices/+/alert'
 
 ## Configuring alert thresholds
 
-The default thresholds can be changed by passing a configuration file with `-c`:
+The alert thresholds are read at startup from `iot_monitor.conf` in the current
+directory. If the file does not exist, it
+is created with the default values:
 
-```bash
-./iot_monitor -c thresholds.conf
+```text
+high_temperature = 30
+high_humidity    = 80
+low_battery      = 20
 ```
 
+Edit the file and restart the monitor to change the thresholds. An existing file is
+never overwritten. If the file cannot be created, a warning is printed and the built-in defaults are used.
+
 The file has one `name = value` setting per line. Text after `#` is a comment, and
-blank lines are ignored. Settings that are left out keep their default value.
-`thresholds.conf` in the repository is a complete example:
+blank lines are ignored. Settings that are left out keep their default value. The
+default config file looks like this:
 
 ```ini
-high_temperature = 30.0   # alert when temperature is above this (°C)
-high_humidity    = 80.0   # alert when humidity is above this (%, 0-100)
-low_battery      = 20     # alert when battery is below this (%, whole number 0-100)
+high_temperature = 30
+high_humidity    = 80
+low_battery      = 20
 ```
 
 | Setting | Default | Allowed values |
@@ -213,18 +222,18 @@ low_battery      = 20     # alert when battery is below this (%, whole number 0-
 | `high_humidity` | 80.0 | Number from 0 to 100 |
 | `low_battery` | 20 | Whole number from 0 to 100 |
 
-The thresholds in use are printed at startup:
+The thresholds in use, and where they came from, are printed at startup:
 
 ```text
-Alert thresholds: temperature > 35.0 C, humidity > 80.0 %, battery < 15 %
+Alert thresholds: temperature > 35.0 C, humidity > 80.0 %, battery < 15 % (iot_monitor.conf)
 ```
 
 If the file cannot be read or contains an unknown setting or an invalid value, the
 program does not start and reports the problem, with the line number where it applies:
 
 ```text
-Invalid configuration file: thresholds.conf:1: unknown setting 'high_temprature'
-Invalid configuration file: thresholds.conf:3: low_battery must be a whole number between 0 and 100
+Invalid configuration file: iot_monitor.conf:1: unknown setting 'high_temprature'
+Invalid configuration file: iot_monitor.conf:3: low_battery must be a whole number between 0 and 100
 ```
 
 ## MQTT topics and message formats
@@ -376,9 +385,14 @@ of 31.2 °C / 18 % raised no alerts, and 36 °C / 85 % / 14 % raised all three
 (`above 35.0 C`, `above 80.0 %`, `below 15 %`), also on the alert topic. Files with a
 misspelled setting, a non-numeric value, humidity 150, a fractional battery
 threshold, a line without `=`, a missing value or an over-long line were each refused
-with the file name and line number; a path that does not exist was refused with
-`No such file or directory`. Windows (CRLF) line
-endings, comments, blank lines and an empty file are accepted.
+with the file name and line number. Windows (CRLF) line endings, comments, blank
+lines and an empty file are accepted.
+
+**Default configuration file.** Started in an empty directory, the monitor created
+`iot_monitor.conf` with the default values and used it; on the next start the existing
+file was used and not overwritten, and edits to it took effect. In a directory without
+write permission it printed `Warning: could not create iot_monitor.conf: Permission
+denied; using built-in default thresholds` and ran with the defaults.
 
 **Scenario 7: alerts received by `mosquitto_sub`**
 

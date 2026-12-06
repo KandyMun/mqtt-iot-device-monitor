@@ -8,7 +8,7 @@
 
 #define DEVICE_ID_MAX 64 // including the terminating '\0'
 
-// Default alert thresholds, used unless a configuration file (-c) changes them.
+// Default alert thresholds, written to iot_monitor.conf when it is first created.
 #define HIGH_TEMPERATURE 30.0
 #define HIGH_HUMIDITY    80.0
 #define LOW_BATTERY     20

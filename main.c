@@ -124,6 +124,27 @@ static bool is_fatal(int rc)
 }
 
 /*
+ * Sends DISCONNECT to the broker and keeps the network loop running until the
+ * connection is closed, so the packet really goes out and on_disconnect()
+ * runs. Network traffic and callbacks only happen inside mosquitto_loop(), so
+ * without this the program could exit with the DISCONNECT still queued.
+ * Gives up after about a second so a dead connection cannot block shutdown.
+ */
+static void disconnect_cleanly(struct mosquitto *mosq)
+{
+    if (mosquitto_disconnect(mosq) != MOSQ_ERR_SUCCESS)
+        return; // already disconnected
+
+    for (int i = 0; i < 10; i++) {
+        int rc = mosquitto_loop(mosq, 100, 1);
+        if (rc == MOSQ_ERR_ERRNO && errno == EINTR)
+            continue; // interrupted by another signal; keep going
+        if (rc != MOSQ_ERR_SUCCESS)
+            break;    // MOSQ_ERR_NO_CONN: the connection is closed
+    }
+}
+
+/*
  * Keeps the client connected and processes network traffic until interrupted.
  */
 static int run_network_loop(struct mosquitto *mosq, struct app *app)
@@ -173,7 +194,7 @@ static int run_network_loop(struct mosquitto *mosq, struct app *app)
     }
 
     if (connected)
-        mosquitto_disconnect(mosq);
+        disconnect_cleanly(mosq);
     return 0;
 }
 

@@ -7,10 +7,11 @@
 #include <stdio.h>
 #include <time.h>
 
+#include "config.h"
 #include "telemetry.h"
 
-// The ALERT_ prefix keeps these apart from the HIGH_*/LOW_* threshold
-// macros in telemetry.h. alert_name() gives the spec's names.
+// The ALERT_ prefix keeps these apart from the HIGH_*/LOW_* default
+// threshold macros in telemetry.h. alert_name() gives the spec's names.
 enum alert_type {
     ALERT_HIGH_TEMPERATURE,
     ALERT_HIGH_HUMIDITY,
@@ -25,10 +26,11 @@ struct alert {
 };
 
 /*
- * Compares t against the thresholds in telemetry.h and writes one entry to
- * out[] per threshold crossed. Returns how many were written (0 if none).
+ * Compares t against the thresholds th and writes one entry to out[] per
+ * threshold crossed. Returns how many were written (0 if none).
  */
-size_t alerts_check(const struct telemetry *t, struct alert out[ALERT_TYPE_COUNT]);
+size_t alerts_check(const struct telemetry *t, const struct thresholds *th,
+                    struct alert out[ALERT_TYPE_COUNT]);
 
 /* Alert name as used in the JSON payload, e.g. "HIGH_TEMPERATURE". */
 const char *alert_name(enum alert_type type);

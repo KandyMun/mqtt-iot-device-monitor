@@ -4,18 +4,19 @@
 
 #include "alert.h"
 
-size_t alerts_check(const struct telemetry *t, struct alert out[ALERT_TYPE_COUNT])
+size_t alerts_check(const struct telemetry *t, const struct thresholds *th,
+                    struct alert out[ALERT_TYPE_COUNT])
 {
     size_t n = 0;
 
     // Strict comparisons: the spec says "above 30", "above 80", "below 20",
     // so a reading exactly at the threshold does not raise an alert.
-    if (t->temperature > HIGH_TEMPERATURE)
-        out[n++] = (struct alert){ ALERT_HIGH_TEMPERATURE, t->temperature, HIGH_TEMPERATURE };
-    if (t->humidity > HIGH_HUMIDITY)
-        out[n++] = (struct alert){ ALERT_HIGH_HUMIDITY, t->humidity, HIGH_HUMIDITY };
-    if (t->battery < LOW_BATTERY)
-        out[n++] = (struct alert){ ALERT_LOW_BATTERY, t->battery, LOW_BATTERY };
+    if (t->temperature > th->high_temperature)
+        out[n++] = (struct alert){ ALERT_HIGH_TEMPERATURE, t->temperature, th->high_temperature };
+    if (t->humidity > th->high_humidity)
+        out[n++] = (struct alert){ ALERT_HIGH_HUMIDITY, t->humidity, th->high_humidity };
+    if (t->battery < th->low_battery)
+        out[n++] = (struct alert){ ALERT_LOW_BATTERY, t->battery, th->low_battery };
 
     return n;
 }

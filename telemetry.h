@@ -8,7 +8,7 @@
 
 #define DEVICE_ID_MAX 64 // including the terminating '\0'
 
-// Alert thresholds: a reading above HIGH_* or below LOW_* raises an alert.
+// Default alert thresholds, used unless a configuration file (-c) changes them.
 #define HIGH_TEMPERATURE 30.0
 #define HIGH_HUMIDITY    80.0
 #define LOW_BATTERY     20

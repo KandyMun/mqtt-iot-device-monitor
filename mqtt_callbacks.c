@@ -6,6 +6,7 @@
 
 #include "alert.h"
 #include "app.h"
+#include "log.h"
 #include "mqtt_callbacks.h"
 #include "telemetry.h"
 
@@ -17,14 +18,18 @@ const char *mqtt_strerror(int rc)
 
 static void on_connect(struct mosquitto *mosq, void *userdata, int rc)
 {
-    const struct app *app = userdata;
+    struct app *app = userdata;
     const struct config *cfg = &app->cfg;
 
     if (rc != 0) {
+        // The broker answered but said no (bad protocol version, not
+        // authorised, ...). It closes the connection, and the main loop
+        // retries with an increasing delay.
         fprintf(stderr, "Connection refused by broker: %s\n", mosquitto_connack_string(rc));
         return;
     }
     printf("Connected to %s:%d\n", cfg->host, cfg->port);
+    app->reconnect_delay = RECONNECT_MIN_SEC; // healthy again: reset the back-off
 
     rc = mosquitto_subscribe(mosq, NULL, cfg->topic, 0);
     if (rc != MOSQ_ERR_SUCCESS)
@@ -56,7 +61,7 @@ static void on_disconnect(struct mosquitto *mosq, void *userdata, int rc)
     if (rc == 0)
         printf("Disconnected from broker\n");
     else
-        fprintf(stderr, "Connection to broker lost (rc=%d)\n", rc);
+        fprintf(stderr, "Connection to broker lost: %s\n", mqtt_strerror(rc));
 }
 
 /* Returns 1 if topic is the telemetry topic of device_id, 0 otherwise. */
@@ -68,8 +73,8 @@ static int topic_matches_device(const char *topic, const char *device_id)
     return n > 0 && (size_t)n < sizeof expected && strcmp(topic, expected) == 0;
 }
 
-/* Builds the alert JSON and publishes it to iot/devices/<id>/alert. */
-static void publish_alert(struct mosquitto *mosq, const struct alert *a,
+/* Builds the alert JSON, logs it and publishes it to iot/devices/<id>/alert. */
+static void publish_alert(struct mosquitto *mosq, FILE *log_file, const struct alert *a,
                           const struct telemetry *t)
 {
     char topic[128];
@@ -84,6 +89,8 @@ static void publish_alert(struct mosquitto *mosq, const struct alert *a,
         fprintf(stderr, "Could not build %s alert (out of memory)\n", alert_name(a->type));
         return;
     }
+
+    log_alert(log_file, topic, json);
 
     // QoS 0, not retained. In our single-threaded setup the packet is queued
     // here and actually sent by the next mosquitto_loop() call.
@@ -101,25 +108,31 @@ static void on_message(struct mosquitto *mosq, void *userdata,
     struct telemetry t;
     const struct device *dev;
     struct alert alerts[ALERT_TYPE_COUNT];
-    char err[128];
+    char err[256];
+
+    log_received(app->log, msg->topic, msg->payload, msg->payloadlen);
 
     if (telemetry_parse(msg->payload, (size_t)msg->payloadlen, &t, err, sizeof err) != 0) {
         fprintf(stderr, "Rejected message on %s: %s\n", msg->topic, err);
+        log_rejected(app->log, msg->topic, err);
         return;
     }
 
     // A message on sensor_01's topic that claims to be from sensor_02 is
     // ambiguous: we would not know which device to update, so reject it.
     if (!topic_matches_device(msg->topic, t.device_id)) {
-        fprintf(stderr, "Rejected message on %s: device_id '%s' does not match topic\n",
-                msg->topic, t.device_id);
+        snprintf(err, sizeof err, "device_id '%s' does not match topic", t.device_id);
+        fprintf(stderr, "Rejected message on %s: %s\n", msg->topic, err);
+        log_rejected(app->log, msg->topic, err);
         return;
     }
 
     int rc = device_table_update(&app->devices, &t, &dev);
     if (rc < 0) {
-        fprintf(stderr, "Could not store device '%s' (limit of %d devices reached "
-                        "or out of memory)\n", t.device_id, DEVICE_TABLE_MAX);
+        snprintf(err, sizeof err, "could not store device '%s' (limit of %d devices "
+                                  "reached or out of memory)", t.device_id, DEVICE_TABLE_MAX);
+        fprintf(stderr, "Rejected message on %s: %s\n", msg->topic, err);
+        log_rejected(app->log, msg->topic, err);
         return;
     }
     if (rc == 1)
@@ -127,10 +140,10 @@ static void on_message(struct mosquitto *mosq, void *userdata,
 
     device_print(stdout, dev);
 
-    size_t n_alerts = alerts_check(&t, alerts);
+    size_t n_alerts = alerts_check(&t, &app->cfg.thresholds, alerts);
     for (size_t i = 0; i < n_alerts; i++) {
         alert_print(stdout, &alerts[i]);
-        publish_alert(mosq, &alerts[i], &t);
+        publish_alert(mosq, app->log, &alerts[i], &t);
     }
 
     printf("\n");

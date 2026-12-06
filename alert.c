@@ -46,7 +46,6 @@ char *alert_to_json(const struct alert *a, const char *device_id, time_t timesta
     char *json = NULL;
     cJSON *root = cJSON_CreateObject();
 
-    // The Add functions return NULL if they run out of memory.
     if (root != NULL &&
         cJSON_AddStringToObject(root, "device_id", device_id) != NULL &&
         cJSON_AddStringToObject(root, "alert", alert_name(a->type)) != NULL &&
@@ -54,7 +53,7 @@ char *alert_to_json(const struct alert *a, const char *device_id, time_t timesta
         cJSON_AddNumberToObject(root, "timestamp", (double)timestamp) != NULL)
         json = cJSON_PrintUnformatted(root);
 
-    cJSON_Delete(root); // NULL-safe; json is a separate allocation and survives
+    cJSON_Delete(root);
     return json;
 }
 

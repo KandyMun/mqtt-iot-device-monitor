@@ -3,3 +3,4 @@ iot_monitor
 *.d
 *.log
 *.conf
+tests/run_tests

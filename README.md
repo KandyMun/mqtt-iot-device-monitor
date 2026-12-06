@@ -29,7 +29,7 @@ If the broker goes away it keeps retrying until it can reconnect.
 - JSON parsing and validation with cJSON; malformed or incomplete messages are
   rejected with a reason.
 - Keeps the latest reading of every device, identified by its `device_id`.
-- Alerts: `HIGH_TEMPERATURE` (> 30 °C), `HIGH_HUMIDITY` (> 80 %), `LOW_BATTERY` (< 20 %),
+- Alerts: `HIGH_TEMPERATURE`, `HIGH_HUMIDITY`, `LOW_BATTERY`,
   shown as a warning and published as JSON to the device's alert topic.
 - Automatic reconnection with exponential back-off (1, 2, 4 … up to 30 s).
 - Optional output log file (`-o FILE`) of every received message, rejected message and alert.
@@ -51,7 +51,8 @@ If the broker goes away it keeps retrying until it can reconnect.
 | `app.h` | Program-wide state passed to every callback |
 | `config.h/.c` | Default host, port and topics; loading thresholds from a configuration file |
 | `iot_monitor.conf` | Threshold configuration file (generated with the defaults if missing) |
-| `Makefile` | Build (`all`, `clean`) |
+| `tests/` | Unit tests (`make test`) |
+| `Makefile` | Build (`all`, `test`, `clean`) |
 
 ## Dependencies
 
@@ -86,7 +87,8 @@ sudo apt install build-essential pkg-config libmosquitto-dev libcjson-dev \
 git clone https://github.com/KandyMun/mqtt-iot-device-monitor.git
 cd mqtt-iot-device-monitor
 make            # builds ./iot_monitor
-make clean      # removes the binary, object and dependency files
+make test       # builds and runs the unit tests
+make clean      # removes the binaries, object and dependency files
 ```
 
 The code is compiled as C11 with `-Wall -Wextra -Werror`. Compiler and linker flags for libmosquitto and cJSON come from `pkg-config`.
@@ -125,11 +127,6 @@ Quick check that publishing and subscribing work (two terminals):
 mosquitto_sub -v -t 'test/#'               # terminal 1
 mosquitto_pub -t test/hello -m 'hi'        # terminal 2 → terminal 1 prints "test/hello hi"
 ```
-
-> Mosquitto 2.x without a configuration file only accepts connections from the same
-> machine. To use `-H` with another computer's address, that broker needs a listener
-> such as `listener 1883` and `allow_anonymous true` (or user accounts) in
-> `/etc/mosquitto/mosquitto.conf`.
 
 ## Running
 
@@ -346,6 +343,56 @@ stays on one line.
 
 ## Testing
 
+### Unit tests
+
+```bash
+make test
+```
+
+The unit tests cover JSON parsing and telemetry validation: `telemetry_parse()` in
+`telemetry.c`, which turns an incoming payload into a reading or rejects it, and
+`alert_to_json()` in `alert.c`, which builds the alert payload. A running broker is not necessary as preset inputs are used.
+
+The tests use no external framework: `tests/test.h` defines a few `CHECK` macros, and
+`tests/test_main.c` runs both suites and counts the results. Every test prints `PASS`
+or `FAIL` with the number of checks it made; above a `FAIL`, each failed check is
+listed with its file, line and the actual and expected value. `make test` exits with
+an error if any check failed.
+
+```text
+telemetry
+  PASS  test_valid_message (6 checks)
+  PASS  test_extra_fields_are_ignored (2 checks)
+  ...
+  PASS  test_output_untouched_on_failure (2 checks)
+alert JSON
+  PASS  test_alert_json (7 checks)
+  PASS  test_alert_json_fractional_value (2 checks)
+  PASS  test_alert_json_all_types (6 checks)
+
+17 of 17 tests passed (88 checks, 0 failed)
+ALL TESTS PASSED
+```
+
+A failing test looks like this:
+
+```text
+      check failed at tests/test_telemetry.c:21: parse(json, &t, err, sizeof err) is 0, expected -1
+      check failed at tests/test_telemetry.c:22: "" does not contain "longer than"
+  FAIL  test_device_id_length_limit (2 of 4 checks failed)
+```
+
+After compiling, the tests can be re-ran from the base directory using:
+
+```bash
+./tests/run_tests
+```
+
+| Suite | What is checked |
+|---|---|
+| telemetry | Valid messages; extra fields ignored; payloads without a terminating `\0`; fractional timestamps; invalid JSON, empty payloads and non-object roots; every missing field and wrong type; infinity; fractional and huge battery values; timestamp range; device id rules and length limit; the output is left untouched on failure |
+| alert JSON | The payload matches the spec's example exactly; it is valid JSON with the right field types; fractional values; the name of every alert type |
+
 ### Setup
 
 Use four terminals:
@@ -366,27 +413,25 @@ The results below were recorded on Linux with Mosquitto 2.0 and the monitor run 
 
 | # | Scenario | How to test | Result |
 |---|---|---|---|
-| 1 | Connect to a running broker | Start the broker, then `./iot_monitor` | ✅ `Connected to localhost:1883`, `Subscribed to iot/devices/+/telemetry` |
-| 2 | Telemetry from multiple devices | Messages from `sensor_01`, `sensor_02`, `sensor_03`, then `sensor_01` again | ✅ Three devices added (`New device: … (3 known)`); the second `sensor_01` message updated the existing device |
-| 3 | Parse and display JSON | Example telemetry message | ✅ Displayed as in [Console output](#console-output) |
-| 4 | High temperature | `"temperature":31.2` | ✅ `WARNING HIGH_TEMPERATURE: 31.2 C (above 30.0 C)` |
-| 5 | High humidity | `"humidity":86.5` | ✅ `WARNING HIGH_HUMIDITY: 86.5 % (above 80.0 %)` |
-| 6 | Low battery | `"battery":18` | ✅ `WARNING LOW_BATTERY: 18 % (below 20 %)` |
-| 7 | Alerts published to the right topics | `mosquitto_sub -v -t 'iot/devices/+/alert'` | ✅ Every alert received on `iot/devices/<id>/alert` with the expected JSON (see below) |
-| 8 | Malformed JSON | Not JSON, missing field, wrong type, empty payload, id not matching the topic | ✅ Each rejected with a reason, program keeps running (see below) |
-| 9 | Broker disconnection and reconnection | Stop the broker while the monitor runs, start it again after a few seconds | ✅ Loss detected, retries after 1, 2, 4 s, reconnected and re-subscribed; the next message and its alerts were processed normally |
-| 10 | Graceful termination | Ctrl+C | ✅ `Disconnected from broker`, `Shutting down...`, exit status 0, log file complete |
+| 1 | Connect to a running broker | Start the broker, then `./iot_monitor` | `Connected to localhost:1883`, `Subscribed to iot/devices/+/telemetry` |
+| 2 | Telemetry from multiple devices | Messages from `sensor_01`, `sensor_02`, `sensor_03`, then `sensor_01` again | Three devices added (`New device: … (3 known)`); the second `sensor_01` message updated the existing device |
+| 3 | Parse and display JSON | Example telemetry message | Displayed as in [Console output](#console-output) |
+| 4 | High temperature | `"temperature":31.2` | `WARNING HIGH_TEMPERATURE: 31.2 C (above 30.0 C)` |
+| 5 | High humidity | `"humidity":86.5` | `WARNING HIGH_HUMIDITY: 86.5 % (above 80.0 %)` |
+| 6 | Low battery | `"battery":18` | `WARNING LOW_BATTERY: 18 % (below 20 %)` |
+| 7 | Alerts published to the right topics | `mosquitto_sub -v -t 'iot/devices/+/alert'` | Every alert received on `iot/devices/<id>/alert` with the expected JSON (see below) |
+| 8 | Malformed JSON | Not JSON, missing field, wrong type, empty payload, id not matching the topic | Each rejected with a reason, program keeps running (see below) |
+| 9 | Broker disconnection and reconnection | Stop the broker while the monitor runs, start it again after a few seconds | Loss detected, retries after 1, 2, 4 s, reconnected and re-subscribed; the next message and its alerts were processed normally |
+| 10 | Graceful termination | Ctrl+C | `Disconnected from broker`, `Shutting down...`, exit status 0, log file complete |
 
 Thresholds are strict: a reading of exactly 30.0 °C / 80.0 % / 20 % raises no alert
 (also tested).
 
 **Configuration file.** With `high_temperature = 35` and `low_battery = 15`, a reading
-of 31.2 °C / 18 % raised no alerts, and 36 °C / 85 % / 14 % raised all three
-(`above 35.0 C`, `above 80.0 %`, `below 15 %`), also on the alert topic. Files with a
+of 31.2 °C / 18 % raised no alerts, and 36 °C / 85 % / 14 % raised all three, also on the alert topic. Files with a
 misspelled setting, a non-numeric value, humidity 150, a fractional battery
 threshold, a line without `=`, a missing value or an over-long line were each refused
-with the file name and line number. Windows (CRLF) line endings, comments, blank
-lines and an empty file are accepted.
+with the file name and line number.
 
 **Default configuration file.** Started in an empty directory, the monitor created
 `iot_monitor.conf` with the default values and used it; on the next start the existing
@@ -454,19 +499,6 @@ broker is up.
 Disconnected from broker
 Shutting down...
 ```
-
-### Memory check
-
-All scenarios were also run under valgrind:
-
-```bash
-valgrind --leak-check=full ./iot_monitor -o monitor.log
-```
-
-Result: `ERROR SUMMARY: 0 errors`, `definitely lost: 0 bytes`. A small "still reachable"
-block (56 bytes) is allocated inside libmosquitto's dependencies and is not owned by
-this program.
-
 ## Known limitations
 
 - **Values are not checked for physical plausibility.** Temperature, humidity and
